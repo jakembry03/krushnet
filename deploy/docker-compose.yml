@@ -1,0 +1,28 @@
+services:
+  krushnet:
+    build:
+      context: ..
+      args:
+        VERSION: "0.1.0"
+    image: krushnet:latest
+    container_name: krushnet
+    restart: unless-stopped
+    # Host networking: DHCP needs LAN broadcasts, and DNS must see real client IPs.
+    network_mode: host
+    environment:
+      TZ: America/New_York   # match `timezone` in config.yaml
+    volumes:
+      - ./config.yaml:/etc/krushnet/config.yaml:ro
+      - ./data:/data
+    read_only: true
+    cap_drop: [ALL]
+    cap_add:
+      - NET_BIND_SERVICE   # ports 53 and 67
+      - NET_RAW            # DHCP binds to the LAN interface
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

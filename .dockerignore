@@ -1,0 +1,8 @@
+.git
+data
+deploy/data
+deploy/config.yaml
+config.yaml
+web/node_modules
+web/dist
+*.exe

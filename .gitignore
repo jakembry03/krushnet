@@ -1,0 +1,14 @@
+# local runtime data and config (config.example.yaml is the template)
+/data/
+/config.yaml
+/deploy/data/
+/deploy/config.yaml
+
+# web build
+/web/node_modules/
+/web/dist/*
+!/web/dist/.gitkeep
+
+# binaries
+/krushnet
+/krushnet.exe

@@ -1,0 +1,60 @@
+# krushnet configuration. Copy to config.yaml and edit.
+# Settings that change often (rules, groups, schedules, notifications, retention)
+# live in the dashboard, not here.
+
+# Where the SQLite database is stored.
+data_dir: /data
+
+# Timezone used for schedules ("bedtime 21:00") and daily stats.
+# Use your IANA zone name, e.g. America/New_York, Europe/London, Australia/Sydney.
+timezone: America/New_York
+
+dns:
+  # Listen on all interfaces, port 53 (UDP and TCP).
+  listen: ":53"
+  # Tried in order; a resolver that fails twice is skipped for 30 seconds.
+  # Addresses are IPs so krushnet never has to look up its own upstream.
+  upstreams:
+    - name: cloudflare
+      type: doh                       # doh | dot | udp
+      address: https://1.1.1.1/dns-query
+    - name: quad9
+      type: doh
+      address: https://9.9.9.9/dns-query
+    # DNS-over-TLS example:
+    # - name: quad9-dot
+    #   type: dot
+    #   address: 9.9.9.9:853
+    #   server_name: dns.quad9.net
+    # A DoH URL with a hostname needs bootstrap_ip:
+    # - name: cloudflare-family
+    #   type: doh
+    #   address: https://family.cloudflare-dns.com/dns-query
+    #   bootstrap_ip: 1.1.1.3
+  cache_size: 10000
+  # TTL (seconds) on blocked answers, so lifting a block takes effect quickly.
+  block_ttl: 10
+  timeout: 3s
+
+dhcp:
+  # Turn this on only when you are ready to switch DHCP off on your ISP router.
+  # See docs/SETUP.md, "Cut over".
+  enabled: false
+  interface: eth0            # the server's LAN interface (ip -br link)
+  server_ip: 192.168.1.2     # this server's static IP
+  gateway: 192.168.1.1       # your ISP router
+  netmask: 255.255.255.0
+  range_start: 192.168.1.100
+  range_end: 192.168.1.250
+  # Devices get only krushnet as DNS. Adding a second DNS server here would let
+  # devices skip filtering whenever they like.
+  # dns: [192.168.1.2]
+  lease_time: 12h            # long leases ride out a short krushnet outage
+  domain: lan
+
+http:
+  # The dashboard. ":8080" listens on every interface, including Tailscale's.
+  # Your ISP router does not forward this port, so it is not reachable from the internet.
+  listen: [":8080"]
+  # Set true only if you put the dashboard behind HTTPS (e.g. `tailscale serve`).
+  secure_cookie: false
