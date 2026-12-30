@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -159,27 +160,35 @@ func run(cfgPath string) error {
 	h := a.Handler()
 	var servers []*http.Server
 	errc := make(chan error, len(cfg.HTTP.Listen))
+	var runErr error
 	for _, addr := range cfg.HTTP.Listen {
+		// Bind first so "listening" is only logged once the port is really ours.
+		ln, err := net.Listen("tcp", addr)
+		if err != nil {
+			runErr = fmt.Errorf("dashboard listen on %s: %w (is another service using this port? change http.listen in config.yaml)", addr, err)
+			break
+		}
 		srv := &http.Server{
 			Addr: addr, Handler: h,
 			ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 120 * time.Second,
 		}
 		servers = append(servers, srv)
+		slog.Info("dashboard listening", "addr", ln.Addr().String())
 		go func() {
-			slog.Info("dashboard listening", "addr", srv.Addr)
-			if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				errc <- fmt.Errorf("http listen on %s: %w", srv.Addr, err)
+			if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				errc <- fmt.Errorf("dashboard on %s: %w", srv.Addr, err)
 			}
 		}()
 	}
 
-	var runErr error
-	select {
-	case <-ctx.Done():
-		slog.Info("shutting down")
-	case runErr = <-errc:
-		stop()
+	if runErr == nil {
+		select {
+		case <-ctx.Done():
+			slog.Info("shutting down")
+		case runErr = <-errc:
+		}
 	}
+	stop()
 
 	shutCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -204,22 +213,30 @@ func maintenance(ctx context.Context, st *store.Store, loc *time.Location) {
 		cutoff := time.Now().AddDate(0, 0, -days)
 		n, err := st.Prune(ctx, cutoff, loc)
 		if err != nil {
-			slog.Error("prune history", "err", err)
+			if ctx.Err() == nil {
+				slog.Error("prune history", "err", err)
+			}
 			return
 		}
 		if n > 0 {
 			slog.Info("pruned query history", "rows", n, "retention_days", days)
 		}
-		last := int64(0)
-		if v, err := st.GetSetting(ctx, lastVacuumKey); err == nil {
-			last, _ = strconv.ParseInt(v, 10, 64)
+		now := strconv.FormatInt(time.Now().Unix(), 10)
+		v, err := st.GetSetting(ctx, lastVacuumKey)
+		if err != nil {
+			// New database: nothing to compact yet. Start the weekly clock now.
+			st.SetSetting(ctx, lastVacuumKey, now)
+			return
 		}
+		last, _ := strconv.ParseInt(v, 10, 64)
 		if time.Since(time.Unix(last, 0)) > 7*24*time.Hour {
 			if err := st.Vacuum(ctx); err != nil {
-				slog.Error("vacuum", "err", err)
+				if ctx.Err() == nil { // an interrupted vacuum during shutdown is not an error
+					slog.Error("vacuum", "err", err)
+				}
 				return
 			}
-			st.SetSetting(ctx, lastVacuumKey, strconv.FormatInt(time.Now().Unix(), 10))
+			st.SetSetting(ctx, lastVacuumKey, now)
 		}
 	}
 	runOnce()

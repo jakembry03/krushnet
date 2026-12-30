@@ -28,6 +28,10 @@ New changes go under **[Unreleased]** until a version is cut. See [How to releas
 - `CHANGELOG.md` to track version history.
 - `CLAUDE.md` with project context and conventions for collaborators using Claude Code.
 
+### Fixed
+- The dashboard no longer logs "dashboard listening" before its port is actually open. If the port is taken (for example by another service on 8080), krushnet now stops with one clear error naming the port and the `http.listen` setting to change.
+- A new install no longer compacts its empty database at first start. Previously, if startup failed, this showed up as a misleading `vacuum err="context canceled"` error. Interrupted cleanup during shutdown is no longer logged as an error.
+
 ---
 
 ## [0.1.0] - 2026-12-29
