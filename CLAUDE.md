@@ -61,6 +61,7 @@ On Windows, port 5353 is taken by mDNS, so use 15353 for local DNS testing. `nsl
 | `internal/policy` | Domain normalization, suffix matching, precedence, schedules, pause, bypass guard. Hot path: an immutable snapshot swapped atomically on `Reload`. |
 | `internal/dns` | `miekg/dns` server, handler, LRU cache, DoH/DoT/UDP upstreams, failover `Resolver`. |
 | `internal/devices` | In-memory registry (IP/MAC/id → device). `ForIP` is on the DNS hot path and takes only a read lock for known IPs. |
+| `internal/neighbors` | Reads the Linux ARP/NDP neighbor table over netlink (stdlib `syscall`), so the registry can map any IPv4/IPv6 address to a MAC. `New()` returns nil off Linux. |
 | `internal/dhcp` | `Pool` (pure lease logic, unit-tested) + `Server` (`insomniacslk/dhcp` server4). |
 | `internal/querylog` | Buffered channel → batched inserts + rollups; fans out to WebSocket subscribers and `OnEntry` listeners (alerts). |
 | `internal/alerts` | Alert engine (dashboard rows, block-bundling windows, disk check) + notifiers. |
@@ -76,6 +77,8 @@ The DNS path, per query:
 4. write the reply, then `querylog.Add`, which never blocks
 
 Database writes never happen on this path except the first time an unknown IP is seen.
+
+**Device identity.** A device is one MAC with many addresses. When an unknown IP queries, `ForIP` looks up its MAC in the neighbor table, outside the lock. If the address is on-link with no entry yet, it probes and waits up to `ProbeWait`. It then links the IP to the device that owns that MAC. If no device owns it, an IP-only device with a sibling address adopts the MAC; failing that, it creates a new device. Address aliases live only in memory (`byIP`), and `devices.ip` stores one display address, IPv4 preferred. `SyncNeighbors` runs every 30s and never creates devices. Off-link clients (WireGuard, Tailscale, loopback) stay IP-only.
 
 **After any change to rules, schedules or the bypass-guard setting, call `Policy.Reload`.** After group changes, also call `Alerts.Load`, which caches group alert flags. After merging or deleting devices, call `Devices.FlushSeen` first and `Devices.Load` afterwards. The API handlers already do all of this; follow the same pattern for new endpoints.
 

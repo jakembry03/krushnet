@@ -118,7 +118,12 @@ Some ISP routers lock this setting. In order of preference:
 
 ## 8. Things to check after cut-over
 
-- **IPv6.** Many ISP routers advertise their own IPv6 DNS servers to devices. Devices that use them skip krushnet entirely. If **Live** stays quiet for a device that is clearly online, turn off IPv6 on the ISP router's LAN side, or set the IPv6 DNS it advertises to none.
+- **IPv6.** Many ISP routers advertise their own IPv6 DNS servers to devices. Devices that use them skip krushnet entirely. If **Live** stays quiet for a device that is clearly online, you have three options:
+  - Set the router's advertised IPv6 DNS to the server's `fd00:` address. This is the best fix, if the router allows it.
+  - Set it to none.
+  - Turn off IPv6 on the router's LAN side.
+
+  If the server runs `ufw`, IPv6 DNS needs its own rule, for example `sudo ufw allow from fd00:xxxx:xxxx:xxxx::/64 to any port 53`. An IPv4 rule like `192.168.1.0/24` doesn't cover it. krushnet matches a device's IPv6 addresses to its IPv4 one through the server's neighbor table, so they show up as one device.
 - **Private Wi-Fi addresses.** iPhones and Android phones use a random MAC address per network. This makes one phone appear as a new device, and it can do that again later. On family phones, open Wi-Fi settings for your home network and turn off **Private Wi-Fi Address** / **Use randomized MAC**. If duplicates appear anyway, use **Devices → Edit → Merge into another device**.
 - **Name your devices and make groups.** Go to Devices, then Groups. Rules are easiest to manage per group (Kids, Adults, Guests).
 - **Turn on notifications.** Go to Settings → Notifications, then use **Send test** on each channel.
