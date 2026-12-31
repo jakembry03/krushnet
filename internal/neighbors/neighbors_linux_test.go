@@ -62,3 +62,17 @@ func TestOnLink(t *testing.T) {
 		t.Error("link-local should be on-link")
 	}
 }
+
+func TestParseRoutes(t *testing.T) {
+	routes := `Iface	Destination	Gateway 	Flags	RefCnt	Use	Metric	Mask		MTU	Window	IRTT
+docker0	000011AC	00000000	0001	0	0	0	0000FFFF	0	0	0
+wlp58s0	00000000	0101A8C0	0003	0	0	600	00000000	0	0	0
+wlp58s0	0001A8C0	00000000	0001	0	0	600	00FFFFFF	0	0	0
+`
+	if got := parseRoutes(routes); got != "192.168.1.1" {
+		t.Fatalf("parseRoutes = %q, want 192.168.1.1", got)
+	}
+	if got := parseRoutes("Iface\tDestination\n"); got != "" {
+		t.Fatalf("no default route: got %q", got)
+	}
+}

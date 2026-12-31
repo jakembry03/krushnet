@@ -4,6 +4,9 @@ import (
 	"encoding/binary"
 	"net"
 	"net/netip"
+	"os"
+	"strconv"
+	"strings"
 	"syscall"
 )
 
@@ -77,4 +80,36 @@ func isZero(b []byte) bool {
 		}
 	}
 	return true
+}
+
+// DefaultGateway returns the IPv4 default gateway (normally the router), or "".
+func DefaultGateway() string {
+	b, err := os.ReadFile("/proc/net/route")
+	if err != nil {
+		return ""
+	}
+	return parseRoutes(string(b))
+}
+
+// parseRoutes reads /proc/net/route: the first up (0x1) route with destination
+// 0.0.0.0 and the gateway flag (0x2). Addresses are little-endian hex.
+func parseRoutes(s string) string {
+	for _, line := range strings.Split(s, "\n")[1:] {
+		f := strings.Fields(line)
+		if len(f) < 8 || f[1] != "00000000" || f[7] != "00000000" {
+			continue
+		}
+		flags, err := strconv.ParseUint(f[3], 16, 32)
+		if err != nil || flags&0x3 != 0x3 {
+			continue
+		}
+		gw, err := strconv.ParseUint(f[2], 16, 32)
+		if err != nil || gw == 0 {
+			continue
+		}
+		var a [4]byte
+		binary.LittleEndian.PutUint32(a[:], uint32(gw))
+		return netip.AddrFrom4(a).String()
+	}
+	return ""
 }

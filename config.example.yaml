@@ -35,6 +35,11 @@ dns:
   # TTL (seconds) on blocked answers, so lifting a block takes effect quickly.
   block_ttl: 10
   timeout: 3s
+  # Device hostnames are looked up here (reverse DNS), so the dashboard shows
+  # "Batman" instead of an address. Most ISP routers answer with the names devices
+  # gave when they asked for an address. Leave empty to use the default gateway
+  # (your router), set an IP to use another server, or "off" to turn it off.
+  # lan_resolver: 192.168.1.1
 
 dhcp:
   # Turn this on only when you are ready to switch DHCP off on your ISP router.

@@ -125,7 +125,7 @@ Some ISP routers lock this setting. In order of preference:
 
   If the server runs `ufw`, IPv6 DNS needs its own rule, for example `sudo ufw allow from fd00:xxxx:xxxx:xxxx::/64 to any port 53`. An IPv4 rule like `192.168.1.0/24` doesn't cover it. krushnet matches a device's IPv6 addresses to its IPv4 one through the server's neighbor table, so they show up as one device.
 - **Private Wi-Fi addresses.** iPhones and Android phones use a random MAC address per network. This makes one phone appear as a new device, and it can do that again later. On family phones, open Wi-Fi settings for your home network and turn off **Private Wi-Fi Address** / **Use randomized MAC**. If duplicates appear anyway, use **Devices → Edit → Merge into another device**.
-- **Name your devices and make groups.** Go to Devices, then Groups. Rules are easiest to manage per group (Kids, Adults, Guests).
+- **Name your devices and make groups.** Devices get their hostname automatically, from krushnet's DHCP or, before cut-over, from your router (`dns.lan_resolver`). To give one a friendlier name, open Devices → Edit. Then go to Groups. Rules are easiest to manage per group (Kids, Adults, Guests).
 - **Turn on notifications.** Go to Settings → Notifications, then use **Send test** on each channel.
 
 ## 9. Reaching the dashboard remotely
