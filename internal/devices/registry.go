@@ -4,6 +4,8 @@ package devices
 import (
 	"context"
 	"log/slog"
+	"net/netip"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -32,11 +34,28 @@ type Registry struct {
 
 	// OnNew is called (outside the lock) when a device is seen for the first time.
 	OnNew func(store.Device)
+
+	// Neighbors, when set, maps addresses to MACs from the host's ARP/NDP table,
+	// so one device's IPv4 and IPv6 addresses resolve to the same device.
+	Neighbors Neighbors
+	// ProbeWait is how long ForIP waits for a neighbor entry to appear after
+	// probing an on-link address it has never seen.
+	ProbeWait time.Duration
+}
+
+// Neighbors is the host neighbor table (see package neighbors).
+type Neighbors interface {
+	// Entries returns address → MAC for every resolved neighbor.
+	Entries() (map[string]string, error)
+	// OnLink reports whether ip is on a directly attached network.
+	OnLink(ip string) bool
+	// Probe makes the kernel resolve ip's MAC.
+	Probe(ip string)
 }
 
 func New(st *store.Store) *Registry {
 	return &Registry{
-		st: st, now: time.Now,
+		st: st, now: time.Now, ProbeWait: 250 * time.Millisecond,
 		byID: map[int64]*entry{}, byIP: map[string]*entry{}, byMAC: map[string]*entry{},
 	}
 }
@@ -88,13 +107,31 @@ func (r *Registry) ForIP(ctx context.Context, ip string) store.Device {
 		return e.snapshot()
 	}
 
+	// Unknown address. Look up its MAC outside the lock (this may wait briefly
+	// for the kernel to resolve it); an address whose MAC belongs to a known
+	// device becomes another address of that device.
+	table, mac := r.lookupMAC(ip)
+
 	r.mu.Lock()
 	if e, ok := r.byIP[ip]; ok { // created while we waited for the lock
 		r.mu.Unlock()
 		e.lastSeen.Store(now)
 		return e.snapshot()
 	}
-	d, err := r.st.CreateDevice(ctx, store.Device{IP: ip, GroupID: 1, FirstSeen: now, LastSeen: now})
+	if mac != "" {
+		if e, save := r.attach(table, ip, mac); e != nil {
+			e.lastSeen.Store(now)
+			d := e.snapshot()
+			r.mu.Unlock()
+			r.persist(ctx, save)
+			return d
+		}
+	}
+	dev := store.Device{MAC: mac, IP: ip, GroupID: 1, FirstSeen: now, LastSeen: now}
+	if mac != "" {
+		dev.IP = preferredIP(table, mac, ip)
+	}
+	d, err := r.st.CreateDevice(ctx, dev)
 	if err != nil {
 		r.mu.Unlock()
 		slog.Error("create device", "ip", ip, "err", err)
@@ -105,11 +142,185 @@ func (r *Registry) ForIP(ctx context.Context, ip string) store.Device {
 	e.lastSeen.Store(now)
 	r.byID[d.ID] = e
 	r.byIP[ip] = e
+	if d.IP != ip {
+		if _, taken := r.byIP[d.IP]; !taken {
+			r.byIP[d.IP] = e
+		}
+	}
+	if mac != "" {
+		r.byMAC[mac] = e
+	}
 	r.mu.Unlock()
 	if r.OnNew != nil {
 		r.OnNew(d)
 	}
 	return d
+}
+
+// lookupMAC finds ip's MAC in the neighbor table, probing an on-link address
+// that has no entry yet. It returns the table it read and "" when there is no MAC.
+func (r *Registry) lookupMAC(ip string) (map[string]string, string) {
+	if r.Neighbors == nil || !r.Neighbors.OnLink(ip) {
+		return nil, ""
+	}
+	key := neighborKey(ip)
+	table, err := r.Neighbors.Entries()
+	if err != nil {
+		slog.Warn("read neighbor table", "err", err)
+		return nil, ""
+	}
+	if mac := table[key]; mac != "" {
+		return table, mac
+	}
+	r.Neighbors.Probe(ip)
+	deadline := time.Now().Add(r.ProbeWait)
+	for time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+		if table, err = r.Neighbors.Entries(); err != nil {
+			return nil, ""
+		}
+		if mac := table[key]; mac != "" {
+			return table, mac
+		}
+	}
+	return table, ""
+}
+
+// attach links ip to the device that owns mac, without creating a device. The
+// owner is the device with that MAC, or else an IP-only device using another
+// address with the same MAC (it adopts the MAC; IPv4 addresses are tried first).
+// It returns nil when no device owns mac, and a device to save when one changed.
+// The caller holds r.mu.
+func (r *Registry) attach(table map[string]string, ip, mac string) (*entry, *store.Device) {
+	e := r.byMAC[mac]
+	changed := false
+	if e == nil {
+		for _, sib := range siblings(table, mac) {
+			if c, ok := r.byIP[sib]; ok && c.dev.MAC == "" {
+				e = c
+				e.dev.MAC = mac
+				r.byMAC[mac] = e
+				changed = true
+				break
+			}
+		}
+	}
+	if e == nil {
+		return nil, nil
+	}
+	r.byIP[ip] = e
+	// Show the device's IPv4 address in the dashboard when it has one.
+	if !isIPv4(e.dev.IP) && isIPv4(ip) {
+		e.dev.IP = ip
+		changed = true
+	}
+	if !changed {
+		return e, nil
+	}
+	d := e.snapshot()
+	return e, &d
+}
+
+func (r *Registry) persist(ctx context.Context, d *store.Device) {
+	if d == nil {
+		return
+	}
+	if err := r.st.SaveDevice(ctx, *d); err != nil {
+		slog.Error("save device", "id", d.ID, "err", err)
+	}
+}
+
+// SyncNeighbors reads the neighbor table and links every address in it to the
+// device that owns its MAC. It gives IP-only devices their MAC, follows devices
+// to new addresses, and never creates devices (the router and other neighbors
+// that never use krushnet stay out of the device list).
+func (r *Registry) SyncNeighbors(ctx context.Context) error {
+	if r.Neighbors == nil {
+		return nil
+	}
+	table, err := r.Neighbors.Entries()
+	if err != nil {
+		return err
+	}
+	ips := make([]string, 0, len(table))
+	for ip := range table {
+		ips = append(ips, ip)
+	}
+	sortIPv4First(ips)
+
+	r.mu.Lock()
+	saves := map[int64]store.Device{}
+	for _, ip := range ips {
+		mac := table[ip]
+		if cur, ok := r.byIP[ip]; ok && cur.dev.MAC != "" && cur.dev.MAC != mac {
+			// The address moved to another device (for example the router's DHCP
+			// gave it out again). Only follow it if the new owner is known.
+			if r.byMAC[mac] == nil {
+				delete(r.byIP, ip)
+				continue
+			}
+		}
+		if _, known := r.byIP[ip]; !known && r.byMAC[mac] == nil {
+			continue // a neighbor that krushnet has not seen query
+		}
+		if _, save := r.attach(table, ip, mac); save != nil {
+			saves[save.ID] = *save
+		}
+	}
+	r.mu.Unlock()
+	for _, d := range saves {
+		r.persist(ctx, &d)
+	}
+	return nil
+}
+
+func neighborKey(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	return a.Unmap().WithZone("").String()
+}
+
+func isIPv4(ip string) bool {
+	a, err := netip.ParseAddr(ip)
+	return err == nil && a.Unmap().Is4()
+}
+
+// siblings returns the addresses in table that share mac, IPv4 first.
+func siblings(table map[string]string, mac string) []string {
+	var out []string
+	for ip, m := range table {
+		if m == mac {
+			out = append(out, ip)
+		}
+	}
+	sortIPv4First(out)
+	return out
+}
+
+func sortIPv4First(ips []string) {
+	sort.Slice(ips, func(i, j int) bool {
+		a, b := isIPv4(ips[i]), isIPv4(ips[j])
+		if a != b {
+			return a
+		}
+		return ips[i] < ips[j]
+	})
+}
+
+// preferredIP is the address to show for a new device: an IPv4 address with the
+// same MAC if the neighbor table has one, otherwise ip.
+func preferredIP(table map[string]string, mac, ip string) string {
+	if isIPv4(ip) {
+		return ip
+	}
+	for _, sib := range siblings(table, mac) {
+		if isIPv4(sib) {
+			return sib
+		}
+	}
+	return ip
 }
 
 // NormalizeMAC lowercases a MAC address and uses ':' separators.
@@ -249,6 +460,9 @@ func (r *Registry) Run(ctx context.Context, interval time.Duration) {
 			}
 			return
 		case <-t.C:
+			if err := r.SyncNeighbors(ctx); err != nil {
+				slog.Warn("sync neighbor table", "err", err)
+			}
 			if err := r.FlushSeen(ctx); err != nil {
 				slog.Error("flush last seen", "err", err)
 			}

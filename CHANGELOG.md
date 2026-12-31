@@ -25,6 +25,7 @@ New changes go under **[Unreleased]** until a version is cut. See [How to releas
 ## [Unreleased]
 
 ### Added
+- **One device, many addresses.** krushnet now reads the server's ARP/IPv6 neighbor table to learn each device's MAC address. A computer or phone that looks things up over both IPv4 and IPv6 now shows up as one device, even as its temporary IPv6 addresses change every day. Before this, every IPv6 address became a separate "new device" with its own alert, so per-device rules, pauses and history only covered part of what the device did. This works without krushnet's DHCP being on, and devices that already exist pick up their MAC automatically within about 30 seconds of starting the new version. Linux only; nothing to configure.
 - `CHANGELOG.md` to track version history.
 - `CLAUDE.md` with project context and conventions for collaborators using Claude Code.
 

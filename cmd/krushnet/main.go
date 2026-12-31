@@ -23,6 +23,7 @@ import (
 	"krushnet/internal/devices"
 	"krushnet/internal/dhcp"
 	"krushnet/internal/dns"
+	"krushnet/internal/neighbors"
 	"krushnet/internal/policy"
 	"krushnet/internal/querylog"
 	"krushnet/internal/store"
@@ -77,6 +78,10 @@ func run(cfgPath string) error {
 	defer stop()
 
 	reg := devices.New(st)
+	// On Linux, match a device's IPv4 and IPv6 addresses through the ARP/NDP table.
+	if nt := neighbors.New(); nt != nil {
+		reg.Neighbors = nt
+	}
 	if err := reg.Load(ctx); err != nil {
 		return err
 	}
