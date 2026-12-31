@@ -38,6 +38,13 @@ type Registry struct {
 	// Neighbors, when set, maps addresses to MACs from the host's ARP/NDP table,
 	// so one device's IPv4 and IPv6 addresses resolve to the same device.
 	Neighbors Neighbors
+	// OnMerged is called after SyncNeighbors merged duplicate devices, so device
+	// rules that moved take effect (the caller reloads the policy).
+	OnMerged func()
+	// Hostnames, when set, names devices from the LAN (the router's DHCP names).
+	Hostnames HostnameSource
+	hostTried map[int64]time.Time // last lookup per device; used only by RefreshHostnames
+
 	// ProbeWait is how long ForIP waits for a neighbor entry to appear after
 	// probing an on-link address it has never seen.
 	ProbeWait time.Duration
@@ -234,6 +241,10 @@ func (r *Registry) persist(ctx context.Context, d *store.Device) {
 // device that owns its MAC. It gives IP-only devices their MAC, follows devices
 // to new addresses, and never creates devices (the router and other neighbors
 // that never use krushnet stay out of the device list).
+//
+// An IP-only device that was never named and whose address turns out to belong
+// to another device (a duplicate made before its MAC was known, such as one
+// entry per IPv6 address) is merged into that device, history and rules included.
 func (r *Registry) SyncNeighbors(ctx context.Context) error {
 	if r.Neighbors == nil {
 		return nil
@@ -242,6 +253,36 @@ func (r *Registry) SyncNeighbors(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	merges := r.syncOnce(ctx, table)
+	if len(merges) == 0 {
+		return nil
+	}
+	if err := r.FlushSeen(ctx); err != nil {
+		return err
+	}
+	merged := 0
+	for src, dst := range merges {
+		if err := r.st.MergeDevices(ctx, dst, src); err != nil {
+			slog.Warn("merge duplicate device", "from", src, "into", dst, "err", err)
+			continue
+		}
+		slog.Info("merged duplicate device", "from", src, "into", dst)
+		merged++
+	}
+	if err := r.Load(ctx); err != nil {
+		return err
+	}
+	// Re-link addresses and restore the IPv4 display address the merge may have replaced.
+	r.syncOnce(ctx, table)
+	if merged > 0 && r.OnMerged != nil {
+		r.OnMerged()
+	}
+	return nil
+}
+
+// syncOnce applies table to the in-memory index, saves changed devices and
+// returns the duplicates to merge, as source id → destination id.
+func (r *Registry) syncOnce(ctx context.Context, table map[string]string) map[int64]int64 {
 	ips := make([]string, 0, len(table))
 	for ip := range table {
 		ips = append(ips, ip)
@@ -250,28 +291,32 @@ func (r *Registry) SyncNeighbors(ctx context.Context) error {
 
 	r.mu.Lock()
 	saves := map[int64]store.Device{}
+	merges := map[int64]int64{}
 	for _, ip := range ips {
 		mac := table[ip]
-		if cur, ok := r.byIP[ip]; ok && cur.dev.MAC != "" && cur.dev.MAC != mac {
-			// The address moved to another device (for example the router's DHCP
-			// gave it out again). Only follow it if the new owner is known.
-			if r.byMAC[mac] == nil {
-				delete(r.byIP, ip)
-				continue
-			}
+		cur, known := r.byIP[ip]
+		if known && cur.dev.MAC != "" && cur.dev.MAC != mac && r.byMAC[mac] == nil {
+			// The address moved to a device krushnet has not seen yet (for example
+			// the router's DHCP gave it out again). Forget the old link.
+			delete(r.byIP, ip)
+			continue
 		}
-		if _, known := r.byIP[ip]; !known && r.byMAC[mac] == nil {
-			continue // a neighbor that krushnet has not seen query
+		if !known && r.byMAC[mac] == nil {
+			continue // a neighbor that has never queried krushnet
 		}
-		if _, save := r.attach(table, ip, mac); save != nil {
+		e, save := r.attach(table, ip, mac)
+		if save != nil {
 			saves[save.ID] = *save
+		}
+		if known && e != nil && cur != e && cur.dev.MAC == "" && cur.dev.Name == "" && cur.dev.ID != 0 && e.dev.ID != 0 {
+			merges[cur.dev.ID] = e.dev.ID
 		}
 	}
 	r.mu.Unlock()
 	for _, d := range saves {
 		r.persist(ctx, &d)
 	}
-	return nil
+	return merges
 }
 
 func neighborKey(ip string) string {
@@ -463,6 +508,7 @@ func (r *Registry) Run(ctx context.Context, interval time.Duration) {
 			if err := r.SyncNeighbors(ctx); err != nil {
 				slog.Warn("sync neighbor table", "err", err)
 			}
+			r.RefreshHostnames(ctx)
 			if err := r.FlushSeen(ctx); err != nil {
 				slog.Error("flush last seen", "err", err)
 			}

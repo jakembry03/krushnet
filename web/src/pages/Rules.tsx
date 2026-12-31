@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { api, deviceName, type Rule } from "../api";
+import { api, deviceLabel, deviceName, type Rule } from "../api";
 import { useLookups } from "../App";
 import { Badge, Empty, ErrorText, PageHeader, daysLabel, minToHHMM, useAction, useApi } from "../components/ui";
 
@@ -103,7 +103,9 @@ export default function Rules() {
               Device
               <select value={scopeId} onChange={(e) => setScopeId(Number(e.target.value))}>
                 <option value={0}>Choose…</option>
-                {devices.map((d) => <option key={d.id} value={d.id}>{deviceName(d)}</option>)}
+                {[...devices]
+                  .sort((a, b) => deviceName(a).localeCompare(deviceName(b), undefined, { sensitivity: "base" }))
+                  .map((d) => <option key={d.id} value={d.id}>{deviceLabel(d)}</option>)}
               </select>
             </label>
           )}

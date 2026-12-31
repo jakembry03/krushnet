@@ -25,6 +25,9 @@ New changes go under **[Unreleased]** until a version is cut. See [How to releas
 ## [Unreleased]
 
 ### Added
+- **Device names from your router.** krushnet now asks your router for each device's hostname, the name it gave when it asked for an address, so devices show up as "Batman" or "Nightwing" instead of an IP address. This works even while the router still runs DHCP. Names show up within about a minute and are refreshed every 6 hours. A friendly name you type in the dashboard always wins and is never overwritten. The router is found automatically; set `dns.lan_resolver` in `config.yaml` to use a different server, or `off` to turn it off.
+- **Duplicate devices clean themselves up.** An entry krushnet created for one of a device's IPv6 addresses before it knew the device's MAC is now merged into the real device automatically, with its history and rules. Entries you have renamed are never merged automatically.
+- The device picker in **Rules** is sorted by name and shows each device's address next to its name.
 - **One device, many addresses.** krushnet now reads the server's ARP/IPv6 neighbor table to learn each device's MAC address. A computer or phone that looks things up over both IPv4 and IPv6 now shows up as one device, even as its temporary IPv6 addresses change every day. Before this, every IPv6 address became a separate "new device" with its own alert, so per-device rules, pauses and history only covered part of what the device did. This works without krushnet's DHCP being on, and devices that already exist pick up their MAC automatically within about 30 seconds of starting the new version. Linux only; nothing to configure.
 - `CHANGELOG.md` to track version history.
 - `CLAUDE.md` with project context and conventions for collaborators using Claude Code.

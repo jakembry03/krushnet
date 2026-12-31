@@ -8,3 +8,6 @@ func New() *Table { return nil }
 
 // Entries is never called on a nil Table; it exists so the package compiles everywhere.
 func (t *Table) Entries() (map[string]string, error) { return nil, nil }
+
+// DefaultGateway is not detected off Linux.
+func DefaultGateway() string { return "" }

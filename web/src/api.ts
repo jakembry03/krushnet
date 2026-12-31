@@ -174,3 +174,10 @@ export function deviceName(d: Device | undefined, fallbackIP = ""): string {
   if (!d) return fallbackIP || "unknown";
   return d.name || d.hostname || d.mac || d.ip || `device ${d.id}`;
 }
+
+/** deviceName plus the details that tell similar devices apart, for pickers. */
+export function deviceLabel(d: Device): string {
+  const name = deviceName(d);
+  const extra = [d.name && d.hostname && d.hostname !== d.name ? d.hostname : "", d.ip !== name ? d.ip : ""].filter(Boolean);
+  return extra.length ? `${name} (${extra.join(", ")})` : name;
+}

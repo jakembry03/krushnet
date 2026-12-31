@@ -3,6 +3,7 @@ package config
 
 import (
 	"fmt"
+	"net"
 	"net/netip"
 	"os"
 	"time"
@@ -30,6 +31,9 @@ type DNS struct {
 	CacheSize int        `yaml:"cache_size"`
 	BlockTTL  uint32     `yaml:"block_ttl"`
 	Timeout   Duration   `yaml:"timeout"`
+	// LANResolver is asked for device hostnames (reverse lookups). Empty means
+	// the default gateway (the router); "off" turns hostname lookups off.
+	LANResolver string `yaml:"lan_resolver"`
 }
 
 type DHCP struct {
@@ -131,6 +135,15 @@ func (c Config) Location() (*time.Location, error) {
 }
 
 func (c Config) Validate() error {
+	if v := c.DNS.LANResolver; v != "" && v != "off" {
+		host := v
+		if h, _, err := net.SplitHostPort(v); err == nil {
+			host = h
+		}
+		if net.ParseIP(host) == nil {
+			return fmt.Errorf("dns.lan_resolver: %q is not an IP address (or \"off\")", v)
+		}
+	}
 	if len(c.DNS.Upstreams) == 0 {
 		return fmt.Errorf("dns.upstreams: at least one upstream is required")
 	}

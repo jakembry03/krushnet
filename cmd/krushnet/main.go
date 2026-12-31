@@ -82,6 +82,16 @@ func run(cfgPath string) error {
 	if nt := neighbors.New(); nt != nil {
 		reg.Neighbors = nt
 	}
+	// Device hostnames come from the router's reverse lookups until krushnet runs DHCP.
+	if lan := cfg.DNS.LANResolver; lan != "off" {
+		if lan == "" {
+			lan = neighbors.DefaultGateway()
+		}
+		if lan != "" {
+			reg.Hostnames = devices.RouterPTR{Server: lan, Timeout: time.Second}
+			slog.Info("device hostnames from LAN resolver", "server", lan)
+		}
+	}
 	if err := reg.Load(ctx); err != nil {
 		return err
 	}
@@ -95,6 +105,12 @@ func run(cfgPath string) error {
 	}
 	// New devices are first seen on the DNS path; alert off that path.
 	reg.OnNew = func(d store.Device) { go alertEng.NewDevice(d) }
+	// Merged duplicates move device rules; apply them.
+	reg.OnMerged = func() {
+		if err := eng.Reload(context.Background()); err != nil {
+			slog.Error("reload policy after device merge", "err", err)
+		}
+	}
 
 	qlog := querylog.New(st, loc)
 	qlog.OnEntry(alertEng.OnQuery)
