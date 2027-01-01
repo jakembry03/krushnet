@@ -34,6 +34,9 @@ type DNS struct {
 	// LANResolver is asked for device hostnames (reverse lookups). Empty means
 	// the default gateway (the router); "off" turns hostname lookups off.
 	LANResolver string `yaml:"lan_resolver"`
+	// LocalDomains are extra domains answered by the LAN resolver, on top of the
+	// built-in ones (lan, home.arpa, localdomain, internal, private reverse zones).
+	LocalDomains []string `yaml:"local_domains"`
 }
 
 type DHCP struct {

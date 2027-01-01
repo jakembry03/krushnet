@@ -147,4 +147,5 @@ Optional HTTPS: run `sudo tailscale serve --bg 8080` and use the `https://<machi
 | `dhcp listen on …` error | `interface` in config.yaml matches `ip -br link` |
 | Devices get no IP | The ISP router's DHCP is off, and only one DHCP server is running; krushnet logs show the lease activity |
 | Red "Upstream DNS is unreachable" banner | The server's own internet connection; the upstream entries in config.yaml |
+| `something.lan` doesn't resolve on a filtered device | krushnet sends local names to `dns.lan_resolver` (the router by default). Check that the logs show "LAN resolver … server=" with your router's IP. If the router uses a domain other than `.lan`, add it to `dns.local_domains`. |
 | A device never shows up in Live | It uses its own DNS (VPN, IPv6 DNS, hard-coded DoH); see step 8 |

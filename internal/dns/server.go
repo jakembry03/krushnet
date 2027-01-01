@@ -33,6 +33,12 @@ type Handler struct {
 	BlockTTL uint32
 	Timeout  time.Duration
 	Now      func() time.Time
+
+	// Local, when set, answers names in LocalZones (the home network's own names)
+	// instead of Resolver. If it fails the client gets SERVFAIL; local names are
+	// never sent to the internet upstreams.
+	Local      Upstream
+	LocalZones *LocalZones
 }
 
 func clientIP(addr net.Addr) string {
@@ -88,7 +94,11 @@ func (h *Handler) ServeDNS(w mdns.ResponseWriter, r *mdns.Msg) {
 		resp = cached
 		entry.Decision, entry.RuleID = "cached", d.RuleID
 	} else {
-		up, err := h.Resolver.Exchange(ctx, r)
+		exchange := h.Resolver.Exchange
+		if h.Local != nil && h.LocalZones.Match(qname) {
+			exchange = h.Local.Exchange
+		}
+		up, err := exchange(ctx, r)
 		if err != nil {
 			resp = new(mdns.Msg)
 			resp.SetRcode(r, mdns.RcodeServerFailure)
