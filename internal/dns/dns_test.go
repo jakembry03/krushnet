@@ -255,3 +255,81 @@ func TestCacheTTL(t *testing.T) {
 		t.Errorf("oldest entry should be evicted, len=%d", c.Len())
 	}
 }
+
+func TestLocalZonesMatch(t *testing.T) {
+	z := NewLocalZones("Home.", "")
+	for q, want := range map[string]bool{
+		"alfred.lan":               true,
+		"alfred":                   true,
+		"printer.home":             true,
+		"nas.home.arpa":            true,
+		"6.1.168.192.in-addr.arpa": true,
+		"1.0.20.172.in-addr.arpa":  true,
+		"1.0.32.172.in-addr.arpa":  false, // 172.32/16 is public
+		"8.8.8.8.in-addr.arpa":     false,
+		"3.d.e.f.f.e.c.3.f.f.f.a.4.a.3.e.2.3.3.5.c.3.5.f.e.b.7.6.e.2.0.0.d.f.ip6.arpa": true,
+		"example.com":     false,
+		"lan.example.com": false,
+		"":                false,
+	} {
+		if got := z.Match(q); got != want {
+			t.Errorf("Match(%q) = %v, want %v", q, got, want)
+		}
+	}
+	var nilZones *LocalZones
+	if nilZones.Match("alfred.lan") {
+		t.Error("nil zones matched")
+	}
+}
+
+func TestHandlerLocalNamesGoToLANResolver(t *testing.T) {
+	st, err := store.OpenPath(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	eng := policy.NewEngine(st, time.UTC)
+	if _, err := st.CreateRule(context.Background(), store.Rule{Pattern: "tv.lan", Action: "block", Scope: "global", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.Reload(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	internet, lan := &fakeUpstream{name: "internet"}, &fakeUpstream{name: "lan"}
+	h := &Handler{
+		Policy: eng, Devices: fakeDevices{}, Cache: NewCache(100),
+		Resolver: NewResolver([]Upstream{internet}), Log: &memLog{}, BlockTTL: 10, Timeout: 2 * time.Second, Now: time.Now,
+		Local: lan, LocalZones: NewLocalZones(),
+	}
+	srv, err := Start("127.0.0.1:0", h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Shutdown(context.Background())
+	addr := srv.udp.PacketConn.LocalAddr().String()
+
+	if r := query(t, addr, "alfred.lan", mdns.TypeA); r.Rcode != mdns.RcodeSuccess || len(r.Answer) != 1 {
+		t.Fatalf("alfred.lan: %v", r)
+	}
+	query(t, addr, "6.1.168.192.in-addr.arpa", mdns.TypePTR)
+	query(t, addr, "alfred", mdns.TypeA)
+	if lan.calls.Load() != 3 || internet.calls.Load() != 0 {
+		t.Fatalf("lan calls %d, internet calls %d; want 3 and 0", lan.calls.Load(), internet.calls.Load())
+	}
+	query(t, addr, "example.com", mdns.TypeA)
+	if internet.calls.Load() != 1 || lan.calls.Load() != 3 {
+		t.Fatalf("public name went to the LAN resolver")
+	}
+	// Rules still apply to local names.
+	if r := query(t, addr, "tv.lan", mdns.TypeA); len(r.Answer) != 1 || !r.Answer[0].(*mdns.A).A.Equal(net.IPv4zero) {
+		t.Fatalf("blocked local name: %v", r)
+	}
+	// If the router is down, local names fail instead of leaking to the internet.
+	lan.fail.Store(true)
+	if r := query(t, addr, "nas.lan", mdns.TypeA); r.Rcode != mdns.RcodeServerFailure {
+		t.Fatalf("want SERVFAIL when the LAN resolver is down, got %v", r)
+	}
+	if internet.calls.Load() != 1 {
+		t.Fatal("local name leaked to the internet upstream")
+	}
+}

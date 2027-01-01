@@ -73,7 +73,7 @@ On Windows, port 5353 is taken by mDNS, so use 15353 for local DNS testing. `nsl
 The DNS path, per query:
 1. `devices.ForIP`
 2. `policy.Evaluate`
-3. if blocked, a synthesized reply; otherwise the cache, then `Resolver.Exchange`
+3. if blocked, a synthesized reply; otherwise the cache, then `Resolver.Exchange`. Local names (`LocalZones`: `.lan`, single-label names, private reverse zones and similar) go to `Handler.Local` (the LAN resolver) instead, and never fall back to the internet upstreams.
 4. write the reply, then `querylog.Add`, which never blocks
 
 Database writes never happen on this path except the first time an unknown IP is seen.

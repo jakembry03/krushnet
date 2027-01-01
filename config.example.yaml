@@ -39,7 +39,13 @@ dns:
   # "Batman" instead of an address. Most ISP routers answer with the names devices
   # gave when they asked for an address. Leave empty to use the default gateway
   # (your router), set an IP to use another server, or "off" to turn it off.
+  # The same server also answers your home network's own names, so "alfred.lan",
+  # bare names like "alfred" and reverse lookups of private addresses keep working
+  # on filtered devices. These names are never sent to the internet upstreams.
   # lan_resolver: 192.168.1.1
+  # Built in: lan, home.arpa, localdomain, internal, the DHCP domain below, and
+  # private reverse zones. Add your router's domain if it uses another one.
+  # local_domains: [home]
 
 dhcp:
   # Turn this on only when you are ready to switch DHCP off on your ISP router.

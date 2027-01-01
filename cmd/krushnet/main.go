@@ -83,14 +83,18 @@ func run(cfgPath string) error {
 		reg.Neighbors = nt
 	}
 	// Device hostnames come from the router's reverse lookups until krushnet runs DHCP.
-	if lan := cfg.DNS.LANResolver; lan != "off" {
-		if lan == "" {
-			lan = neighbors.DefaultGateway()
-		}
-		if lan != "" {
-			reg.Hostnames = devices.RouterPTR{Server: lan, Timeout: time.Second}
-			slog.Info("device hostnames from LAN resolver", "server", lan)
-		}
+	// The LAN resolver (normally the router) names devices and answers the home
+	// network's own names (alfred.lan, private reverse lookups).
+	lan := cfg.DNS.LANResolver
+	if lan == "" {
+		lan = neighbors.DefaultGateway()
+	}
+	if lan == "off" {
+		lan = ""
+	}
+	if lan != "" {
+		reg.Hostnames = devices.RouterPTR{Server: lan, Timeout: time.Second}
+		slog.Info("LAN resolver for device hostnames and local names", "server", lan)
 	}
 	if err := reg.Load(ctx); err != nil {
 		return err
@@ -127,6 +131,18 @@ func run(cfgPath string) error {
 	resolver.OnAllFailed = func(err error) { go alertEng.UpstreamDown(err) }
 	resolver.OnRecovered = func() { go alertEng.UpstreamRecovered() }
 	cache := dns.NewCache(cfg.DNS.CacheSize)
+	var localUp dns.Upstream
+	var localZones *dns.LocalZones
+	if lan != "" {
+		addr := lan
+		if _, _, err := net.SplitHostPort(addr); err != nil {
+			addr = net.JoinHostPort(addr, "53")
+		}
+		if localUp, err = dns.NewUpstream(config.Upstream{Name: "lan", Type: "udp", Address: addr}, 2*time.Second); err != nil {
+			return err
+		}
+		localZones = dns.NewLocalZones(append(cfg.DNS.LocalDomains, cfg.DHCP.Domain)...)
+	}
 
 	var wg sync.WaitGroup
 	bg := func(fn func()) {
@@ -146,6 +162,7 @@ func run(cfgPath string) error {
 	handler := &dns.Handler{
 		Policy: eng, Devices: reg, Cache: cache, Resolver: resolver, Log: qlog,
 		BlockTTL: cfg.DNS.BlockTTL, Timeout: cfg.DNS.Timeout.Duration, Now: time.Now,
+		Local: localUp, LocalZones: localZones,
 	}
 	dnsSrv, err := dns.Start(cfg.DNS.Listen, handler)
 	if err != nil {
